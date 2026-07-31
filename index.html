@@ -55,6 +55,33 @@ function installPWA(){if(dp){dp.prompt();dp.userChoice.then(function(){dp=null;v
 </head>
 <body>
 <div id="root"></div>
+<div id="error-display" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#1a1a1a;color:#fff;padding:20px;z-index:99999;font-family:monospace;overflow:auto;">
+  <h2 style="color:#CC0000;margin-bottom:16px">⚠ App-Fehler</h2>
+  <p style="margin-bottom:12px;color:#ccc">Bitte diesen Text kopieren und an den Support senden:</p>
+  <pre id="error-text" style="background:#000;padding:16px;border-radius:8px;font-size:12px;white-space:pre-wrap;"></pre>
+  <button onclick="document.getElementById('error-display').style.display='none'" 
+    style="margin-top:16px;padding:10px 20px;background:#CC0000;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px">
+    Schließen und App versuchen
+  </button>
+</div>
+<script>
+window.addEventListener('error', function(e) {
+  var d = document.getElementById('error-display');
+  var t = document.getElementById('error-text');
+  if(d && t) {
+    t.textContent = 'FEHLER: ' + e.message + '\nDatei: ' + e.filename + '\nZeile: ' + e.lineno + '\nSpalte: ' + e.colno + '\n\nBrowser: ' + navigator.userAgent + '\nURL: ' + window.location.href;
+    d.style.display = 'block';
+  }
+});
+window.addEventListener('unhandledrejection', function(e) {
+  var d = document.getElementById('error-display');
+  var t = document.getElementById('error-text');
+  if(d && t && d.style.display === 'none') {
+    t.textContent = 'PROMISE FEHLER: ' + (e.reason ? e.reason.message || e.reason : 'Unbekannt') + '\n\nBrowser: ' + navigator.userAgent + '\nURL: ' + window.location.href;
+    d.style.display = 'block';
+  }
+});
+</script>
 <div id="local-hint" style="display:none;position:fixed;top:0;left:0;right:0;background:#1565C0;color:#fff;padding:12px 20px;z-index:99999;font-family:DM Sans,sans-serif;font-size:13px;text-align:center;line-height:1.6">
   <strong>Lokaler Modus:</strong> Du öffnest die App direkt als Datei (file://). 
   Der Login-Status wird nicht gespeichert — bitte einmal <strong>neu anmelden</strong> um alle Daten zu sehen.<br>
@@ -963,7 +990,18 @@ function LoginScreen(_ref) {
         setErr('Bitte E-Mail bestätigen und dann einloggen');
       }
     } catch (e) {
-      setErr('Verbindungsfehler: ' + e.message);
+      (function() {
+      var msg = e.message || '';
+      if (msg.includes('fetch') || msg.includes('Failed') || msg.includes('Network')) {
+        if (window.location.protocol === 'file:') {
+          setErr('⚠ Direkt als Datei geöffnet. Bitte START_BAUTAGEBUCH.bat starten!');
+        } else {
+          setErr('⚠ Supabase nicht erreichbar. Bitte prüfen:\n→ supabase.com aufrufen → Projekt pausiert? → "Restore project" klicken\n→ Dann neu versuchen.');
+        }
+      } else {
+        setErr('Fehler: ' + msg);
+      }
+    })();
     }
     setLoading(false);
   }
@@ -1706,12 +1744,19 @@ function App() {
 
   // Logout
   async function logout() {
-    if (token) await sb.signOut(token);
+    // Clear all auth state immediately
     localStorage.removeItem('sb_token');
+    localStorage.removeItem('sb_refresh');
     localStorage.removeItem('sb_user');
     setToken(null);
     setUser(null);
     setProfil(null);
+    setAktivProjekt(null);
+    setProjekte([]);
+    // Sign out from Supabase in background (non-blocking)
+    if (token) {
+      sb.signOut(token).catch(function(e){ console.log('SignOut error:', e); });
+    }
   }
 
   // Auto-refresh token on startup
@@ -2466,14 +2511,18 @@ function App() {
         }) || t[0];
         if (neu) {
           setAktivProjekt(neu);
-          // Load blatt nr inline (no external function needed)
+          // Load blatt nr inline
           try {
             var bl = await sb.select('berichte', token, 'projekt_id=eq.' + neu.id + '&order=blatt_nr.desc&limit=1', 'blatt_nr');
             setBlattNr(Array.isArray(bl) && bl[0] ? bl[0].blatt_nr + 1 : 1);
           } catch {
             setBlattNr(1);
           }
-          setTab('setup');
+          // Neues Projekt-Formular ausblenden
+          var npf = document.getElementById('neues-projekt-form');
+          if (npf) npf.style.display = 'none';
+          setTab('chat');
+          setMsgs(function(m){ return m.concat([{role:'assistant',content:'Projekt "'+name+'" erstellt! Bereit für den ersten Bericht.'}]); });
         }
       }
     } catch (e) {
